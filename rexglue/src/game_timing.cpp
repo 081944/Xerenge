@@ -34,6 +34,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#ifdef __ANDROID__
+#include <SDL3/SDL.h>
+#include <time.h>
+#endif
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -127,6 +131,29 @@ extern "C" void __imp__sub_82363E68(PPCContext& __restrict, uint8_t*);
 
 // sub_82363E68(timer, min_steps, max_steps) -> steps to run next frame.
 REX_HOOK_RAW(sub_82363E68) {
+#ifdef __ANDROID__
+  // This hook runs once per guest frame on the title's thread. CPU clock
+  // deltas include simulation/command generation and exclude pacing sleeps.
+  timespec cpu_time{};
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu_time);
+  const uint64_t cpu_ns = uint64_t(cpu_time.tv_sec) * 1000000000ull + cpu_time.tv_nsec;
+  const uint64_t now_ms = SDL_GetTicks();
+  static thread_local uint64_t previous_ns = 0, started_ms = 0, total_ns = 0, frames = 0;
+  if (previous_ns) {
+    total_ns += cpu_ns - previous_ns;
+    ++frames;
+  } else started_ms = now_ms;
+  previous_ns = cpu_ns;
+  if (frames && now_ms - started_ms >= 500) {
+    const auto props = SDL_GetGlobalProperties();
+    SDL_LockProperties(props);
+    SDL_SetNumberProperty(props, "xerenge.perf.game_cpu_us", total_ns / frames / 1000);
+    SDL_SetNumberProperty(props, "xerenge.perf.game_updated_ms", now_ms);
+    SDL_UnlockProperties(props);
+    total_ns = frames = 0;
+    started_ms = now_ms;
+  }
+#endif
   const uint32_t timer = ctx.r3.u32;
   g_doubled_this_frame = g_doubled_next_frame;
   g_doubled_next_frame = false;

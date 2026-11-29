@@ -142,6 +142,10 @@ class PlumeSwapchain {
   bool spare_query_written_ = false;
   uint64_t gpu_busy_ns_ = 0;
   uint64_t gpu_busy_frames_ = 0;
+#ifdef __ANDROID__
+  uint64_t perf_started_ms_ = 0, perf_frames_ = 0, perf_cpu_ns_ = 0;
+  uint64_t perf_gpu_ns_ = 0, perf_gpu_frames_ = 0;
+#endif
   // Debug mode: a timestamp at every break between passes as well (the
   // title's copies), labelled with the copy that ended the pass - what each
   // pass costs the GPU, reported beside the host frame line. Indices 2 on.

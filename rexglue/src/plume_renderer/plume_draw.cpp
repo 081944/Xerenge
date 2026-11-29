@@ -20,6 +20,8 @@
 #include "plume_renderer/plume_postfx.h"
 #include "diagnostics.h"
 #include "plume_renderer/plume_parallel.h"
+#include "plume_renderer/vertex_words.h"
+#include "plume_renderer/vertex_reuse.h"
 
 #include <algorithm>
 #include <chrono>
@@ -4199,6 +4201,10 @@ void PlumeDrawContext::UnpackVertices(const GuestDrawSnapshot& snap,
     prep.exp_scale = prep.has_exp_adjust ? std::ldexp(1.0f, attr.exp_adjust) : 1.0f;
   }
 
+  static const bool no_vertex_reuse = std::getenv("XERENGE_NO_VERTEX_REUSE") != nullptr;
+  static thread_local VertexReuseTable vertex_reuse;
+  const bool reuse_vertices = d3d_indices && vertex_count >= 32 && !no_vertex_reuse;
+  if (reuse_vertices) vertex_reuse.Begin();
   std::array<float, 64 * 4> regs;
   for (uint32_t vi = 0; vi < vertex_count; ++vi) {
     float* dst = vert(vi);
@@ -4231,6 +4237,14 @@ void PlumeDrawContext::UnpackVertices(const GuestDrawSnapshot& snap,
             (uint32_t((raw >> 8) | (raw << 8)) & 0xFFFFu) + snap.d3d_base_vertex;
       }
     }
+    if (reuse_vertices) {
+      if (const auto* earlier = vertex_reuse.Find(source_vertex)) {
+        std::memcpy(dst, vert(earlier->output), kVertexStrideBytes);
+        fetched += earlier->fetched;
+        continue;
+      }
+    }
+    const uint32_t fetched_before = fetched;
     // What Xenos puts in r0.x: the index itself. Attributes written below
     // take precedence should one of them use this location.
     dst[kGuestIndexLocation * 4] = float(source_vertex);
@@ -4264,9 +4278,20 @@ void PlumeDrawContext::UnpackVertices(const GuestDrawSnapshot& snap,
       for (uint32_t w = 0; w < prep.max_dwords; ++w) {
         const uint32_t phys = uint32_t(dword_addr + int32_t(w)) << 2;
         if (auto* host = memory->TranslatePhysical<uint32_t*>(phys)) {
+#if defined(__aarch64__)
+          data[w] = *host;
+#else
           data[w] = rex::graphics::xenos::GpuSwap(*host, prep.endian);
+#endif
         }
       }
+#if defined(__aarch64__)
+      static_assert(uint32_t(rex::graphics::xenos::Endian::kNone) == 0 &&
+                    uint32_t(rex::graphics::xenos::Endian::k8in16) == 1 &&
+                    uint32_t(rex::graphics::xenos::Endian::k8in32) == 2 &&
+                    uint32_t(rex::graphics::xenos::Endian::k16in32) == 3);
+      SwapVertexWords(data, uint32_t(prep.endian));
+#endif
       // What actually came out of the buffer for the first vertex of a scene
       // draw. Sane positions mean the addressing is right and the transform is
       // at fault; absurd ones mean we are reading the wrong bytes. Guessing
@@ -4280,10 +4305,7 @@ void PlumeDrawContext::UnpackVertices(const GuestDrawSnapshot& snap,
       // costs the whole frame its picture. The log line needs XERENGE_VERTEX_TRACE (the launcher's debug_vertex_trace);
       // XERENGE_KEEP_BAD_VERTICES=1 keeps the raw values.
       {
-        bool absurd = false;
-        for (float x : unpacked) {
-          absurd = absurd || !std::isfinite(x) || std::fabs(x) > 1.0e12f;
-        }
+        const bool absurd = VertexAttributeAbsurd(unpacked);
         if (absurd) {
           static const bool keep = std::getenv("XERENGE_KEEP_BAD_VERTICES") != nullptr;
           static const bool trace = std::getenv("XERENGE_VERTEX_TRACE") != nullptr;
@@ -4428,6 +4450,7 @@ void PlumeDrawContext::UnpackVertices(const GuestDrawSnapshot& snap,
         ++fetched;
       }
     }
+    if (reuse_vertices) vertex_reuse.Store(source_vertex, vi, fetched - fetched_before);
   }
 
 }
@@ -8238,10 +8261,12 @@ void PlumeDrawContext::EncodeDraws(plume::RenderCommandList* list,
   // and nothing in the log said why - every early return below was either
   // silent or capped at a couple of dozen reports for the whole run.
   struct EncodeFate {
-    std::atomic<uint64_t> entered{0}, invalid{0}, full{0}, no_pipeline{0}, no_vertices{0},
+    uint64_t entered{0}, invalid{0}, full{0}, no_pipeline{0}, no_vertices{0},
         drawn{0}, d3d_entered{0}, d3d_drawn{0};
   };
-  static EncodeFate fate;
+  // Only the encoding thread reads these diagnostic totals. Per-thread storage
+  // also keeps independent contexts apart, without atomic RMWs on every draw.
+  static thread_local EncodeFate fate;
   {
     static std::atomic<uint64_t> last_ms{0};
     const uint64_t now = CoarseMs();
@@ -8249,9 +8274,9 @@ void PlumeDrawContext::EncodeDraws(plume::RenderCommandList* list,
     if (now - was >= 3000 && last_ms.compare_exchange_strong(was, now)) {
       REXLOG_DEBUG("plume: encode fate: entered {} (Direct3D {}), invalid {}, buffers full {}, "
                   "no pipeline {}, no vertices {}, drawn {} (Direct3D {})",
-                  fate.entered.load(), fate.d3d_entered.load(), fate.invalid.load(),
-                  fate.full.load(), fate.no_pipeline.load(), fate.no_vertices.load(),
-                  fate.drawn.load(), fate.d3d_drawn.load());
+                  fate.entered, fate.d3d_entered, fate.invalid,
+                  fate.full, fate.no_pipeline, fate.no_vertices,
+                  fate.drawn, fate.d3d_drawn);
     }
   }
   StartEncodeWatchdog();

@@ -1,6 +1,13 @@
 package com.xerenge.burnout;
 
+import android.Manifest;
+import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
 import android.system.Os;
 
 import java.io.BufferedReader;
@@ -78,6 +85,7 @@ final class Settings {
     boolean online;
     String lobbyServer = DEFAULT_SERVER;
     boolean asyncPresent, earlySubmit = true, packedVertices = true, culling, fpsCounter;
+    boolean swapABXY, swapLB_LT, swapRB_RT;
     boolean fps30;  // two logic steps and two vblanks a frame: an even 30
     boolean frameGeneration;  // frames drawn between the game's, for a 120 Hz screen
     boolean crashInterpolation = true;  // Crash mode drawn at sixty, a frame between each two of its thirty
@@ -101,8 +109,79 @@ final class Settings {
     /** Every line of the file as read, for the launcher side. */
     final Map<String, String> values = new LinkedHashMap<>();
 
-    static File root(Context context) {
+    static final File EXTERNAL_GAMES_BASE = new File("/sdcard/Games");
+    static final File EXTERNAL_GAME_ROOT = new File(EXTERNAL_GAMES_BASE, "BurnoutRevenge");
+
+    static boolean hasAllFilesAccess(Context context) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            return Environment.isExternalStorageManager();
+        }
+        return context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
+                == PackageManager.PERMISSION_GRANTED
+                && context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    static boolean openAllFilesAccessSettings(Activity activity) {
+        Uri pkg = Uri.parse("package:" + activity.getPackageName());
+        String[] actions = Build.VERSION.SDK_INT >= 30
+                ? new String[] {
+                    android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                }
+                : new String[] {
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                };
+        for (String action : actions) {
+            try {
+                activity.startActivity(new Intent(action, pkg));
+                return true;
+            } catch (Exception ignored) {
+            }
+        }
+        return false;
+    }
+
+    private static File findExternalGameRoot() {
+        if (new File(new File(EXTERNAL_GAME_ROOT, "game"), "default.xex").isFile()) {
+            return EXTERNAL_GAME_ROOT;
+        }
+        File[] children = EXTERNAL_GAMES_BASE.listFiles();
+        if (children != null) {
+            for (File dir : children) {
+                if (!dir.isDirectory() || dir.getName().startsWith(".")) {
+                    continue;
+                }
+                if (new File(new File(dir, "game"), "default.xex").isFile()
+                        && new File(dir, "xerenge.conf").isFile()) {
+                    return dir;
+                }
+            }
+        }
+        return null;
+    }
+
+    static File legacyRoot(Context context) {
         return context.getExternalFilesDir(null);
+    }
+
+    static boolean hasLegacyInstall(Context context) {
+        File legacy = legacyRoot(context);
+        return legacy != null && new File(new File(legacy, "game"), "default.xex").isFile();
+    }
+
+    static File root(Context context) {
+        if (hasAllFilesAccess(context)) {
+            File found = findExternalGameRoot();
+            if (found != null) {
+                return found;
+            }
+            if (hasLegacyInstall(context)) {
+                return legacyRoot(context);
+            }
+            return EXTERNAL_GAME_ROOT;
+        }
+        return legacyRoot(context);
     }
 
     static File file(Context context) {
@@ -231,6 +310,9 @@ final class Settings {
         }
         settings.aspect169 = flag(v, "aspect_16_9", settings.aspect169);
         settings.fpsCounter = flag(v, "fps_counter", settings.fpsCounter);
+        settings.swapABXY = flag(v, "swap_abxy", false);
+        settings.swapLB_LT = flag(v, "swap_lb_lt", false);
+        settings.swapRB_RT = flag(v, "swap_rb_rt", false);
         settings.fps30 = flag(v, "fps_30", settings.fps30);
         settings.frameGeneration = flag(v, "frame_generation", settings.frameGeneration);
         settings.crashInterpolation = flag(v, "crash_interpolation", settings.crashInterpolation);
@@ -318,6 +400,9 @@ final class Settings {
            .append("# Keep the frame 16:9 (black bars on a wider screen)\n")
            .append("aspect_16_9 = ").append(tf(aspect169)).append('\n')
            .append("fps_counter = ").append(tf(fpsCounter)).append('\n')
+           .append("swap_abxy = ").append(tf(swapABXY)).append('\n')
+           .append("swap_lb_lt = ").append(tf(swapLB_LT)).append('\n')
+           .append("swap_rb_rt = ").append(tf(swapRB_RT)).append('\n')
            .append("fps_30 = ").append(tf(fps30)).append('\n')
            .append("frame_generation = ").append(tf(frameGeneration)).append('\n')
            .append("crash_interpolation = ").append(tf(crashInterpolation)).append('\n')

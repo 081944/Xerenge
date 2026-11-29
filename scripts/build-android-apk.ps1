@@ -3,11 +3,15 @@ param(
     [string]$AndroidNdk = $env:ANDROID_NDK_HOME,
     [string]$JavaHome = $env:JAVA_HOME,
     [string]$BuildDirectory,
+    [string]$ApplicationId = 'com.xerenge.burnout.cn',
     [switch]$Debuggable
 )
 # Native Windows counterpart of build-android-apk.sh. No existing build output
 # is deleted; every packaging run uses a fresh directory under the build.
 $ErrorActionPreference = 'Stop'
+if ($ApplicationId -notmatch '^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$') {
+    throw 'Invalid Android application ID.'
+}
 $repo = Split-Path $PSScriptRoot -Parent
 if (-not $BuildDirectory) { $BuildDirectory = Join-Path $repo 'rexglue/build-android-kr' }
 $BuildDirectory = [IO.Path]::GetFullPath($BuildDirectory)
@@ -37,9 +41,16 @@ function Invoke-AndroidTool {
     if ($LASTEXITCODE -ne 0) { throw "$Executable failed with exit code $LASTEXITCODE" }
 }
 $aapt = Join-Path $buildTools 'aapt2.exe'
-Invoke-AndroidTool $aapt -ToolArguments @('compile','--dir',(Join-Path $app 'res'),'-o',(Join-Path $out 'res.zip'))
+$resources = Join-Path $out 'res'
+Copy-Item -LiteralPath (Join-Path $app 'res') -Destination $resources -Recurse
+$shortcuts = Join-Path $resources 'xml/shortcuts.xml'
+(Get-Content -LiteralPath $shortcuts -Raw -Encoding UTF8).Replace(
+    'android:targetPackage="com.xerenge.burnout"', "android:targetPackage=`"$ApplicationId`"") |
+    Set-Content -LiteralPath $shortcuts -Encoding utf8NoBOM
+Invoke-AndroidTool $aapt -ToolArguments @('compile','--dir',$resources,'-o',(Join-Path $out 'res.zip'))
 $linkArguments = @('link','-o',(Join-Path $out 'base.apk'),'-I',$androidJar,
     '--manifest',(Join-Path $app 'AndroidManifest.xml'),'--java',(Join-Path $out 'gen'),
+    '--rename-manifest-package',$ApplicationId,'--custom-package','com.xerenge.burnout',
     '--min-sdk-version','29','--target-sdk-version','34',(Join-Path $out 'res.zip'))
 if ($Debuggable) { $linkArguments += '--debug-mode' }
 Invoke-AndroidTool $aapt -ToolArguments $linkArguments

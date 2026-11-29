@@ -33,19 +33,12 @@ import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
-
-import org.json.JSONObject;
 
 /**
  * What the app opens with: the desktop installer (rexglue/installer) on a
@@ -105,6 +98,8 @@ public class InstallerActivity extends Activity {
             frameGenBox, crashInterpBox;
     private Spinner resolutionSpinner, anisotropySpinner, aaSpinner, sharpenSpinner;
     private CheckBox aspectBox;
+    private TextView installPathLabel;
+    private Button storagePermissionButton;
     private TextView gpuStatus;
     private Button driverButton, systemDriverButton;
     // The network tab.
@@ -126,6 +121,8 @@ public class InstallerActivity extends Activity {
 
     private boolean busy;
     private boolean loadedSettings;
+    private boolean setupMode;
+    private boolean askedStoragePermission;
     private Settings settings = new Settings();
 
     // --- when the game starts at once ------------------------------------
@@ -151,14 +148,31 @@ public class InstallerActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         // The launcher shortcut passes "setup" as a string, an Intent as a boolean.
-        boolean setup = getIntent().getBooleanExtra("setup", false) ||
+        setupMode = getIntent().getBooleanExtra("setup", false) ||
                 "true".equals(getIntent().getStringExtra("setup"));
-        if (ready() && !setup) {
+        if (ready() && !setupMode) {
             startGame();
             return;
         }
         buildUi();
         refreshInstallState();
+        if (!Settings.hasAllFilesAccess(this) && !Settings.hasLegacyInstall(this) && !askedStoragePermission) {
+            askedStoragePermission = true;
+            status.setText(R.string.storage_permission_needed);
+            Settings.openAllFilesAccessSettings(this);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!busy && ready() && !setupMode) {
+            startGame();
+            return;
+        }
+        if (installButton != null) {
+            refreshInstallState();
+        }
     }
 
     private void startGame() {
@@ -425,16 +439,22 @@ public class InstallerActivity extends Activity {
             hacksToggle.setText((open ? "▾ " : "▸ ") + getString(R.string.hacks));
         });
 
-        // Where it goes: fixed on Android, the app's own directory.
+        // Where it goes: /sdcard/Games/BurnoutRevenge when All files access is granted,
+        // otherwise the app's own external files directory.
         label(page, getString(R.string.install_path), 15, false, Color.WHITE);
-        label(page, Settings.root(this).getAbsolutePath(), 13, false, NOTE);
+        installPathLabel = label(page, Settings.root(this).getAbsolutePath(), 13, false, NOTE);
+        storagePermissionButton = button(page, getString(R.string.storage_permission_button),
+                v -> Settings.openAllFilesAccessSettings(this));
 
         // The graphics driver.
         label(page, getString(R.string.section_gpu), 16, true, Color.WHITE);
         gpuStatus = label(page, "", 14, false, Color.WHITE);
         driverButton = button(page, getString(R.string.pick_driver), v -> pick(PICK_DRIVER, "application/zip"));
         systemDriverButton = button(page, getString(R.string.use_system_driver), v -> {
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(PREF_DRIVER).apply();
+            if (!DriverPackages.useSystem(this)) {
+                status.setText(R.string.menu_save_failed);
+                return;
+            }
             refreshInstallState();
         });
 
@@ -570,7 +590,8 @@ public class InstallerActivity extends Activity {
     }
 
     private Settings collectSettings() {
-        Settings s = new Settings();
+        // Keep options owned by the game menu, including live pad mappings.
+        Settings s = Settings.load(this);
         s.preservedDebug = settings.preservedDebug;
         s.bloom = bloomBox.isChecked();
         s.motionBlur = blurBox.isChecked();
@@ -607,6 +628,14 @@ public class InstallerActivity extends Activity {
 
     private void refreshInstallState() {
         boolean installed = Settings.installed(this);
+        boolean hasAllFiles = Settings.hasAllFilesAccess(this);
+        if (installPathLabel != null) {
+            installPathLabel.setText(Settings.root(this).getAbsolutePath());
+        }
+        if (storagePermissionButton != null) {
+            storagePermissionButton.setVisibility(hasAllFiles ? View.GONE : View.VISIBLE);
+            storagePermissionButton.setEnabled(!busy);
+        }
         if (installed && !loadedSettings) {
             // The settings of the installed copy, back into the controls, so an
             // update writes them out again as they were unless changed here.
@@ -716,61 +745,26 @@ public class InstallerActivity extends Activity {
         file.delete();
     }
 
-    /** A driver package: a zip with meta.json naming the library, as the emulators' packages are. */
+    /** Use the same transactional driver importer as the in-game menu. */
     private void installDriver(Uri uri) {
-        File directory = new File(getFilesDir(), "driver");
-        deleteTree(directory);
-        directory.mkdirs();
-        String library = null;
-        try (InputStream in = getContentResolver().openInputStream(uri);
-             ZipInputStream zip = new ZipInputStream(in)) {
-            ZipEntry entry;
-            byte[] buffer = new byte[1 << 16];
-            while ((entry = zip.getNextEntry()) != null) {
-                String name = new File(entry.getName()).getName();
-                if (entry.isDirectory() || name.isEmpty()) {
-                    continue;
-                }
-                if (name.equals("meta.json")) {
-                    ByteArrayOutputStream text = new ByteArrayOutputStream();
-                    int got;
-                    while ((got = zip.read(buffer)) > 0) {
-                        text.write(buffer, 0, got);
-                    }
-                    library = new JSONObject(text.toString("UTF-8")).optString("libraryName", null);
-                    continue;
-                }
-                if (!name.endsWith(".so")) {
-                    continue;
-                }
-                try (FileOutputStream out = new FileOutputStream(new File(directory, name))) {
-                    int got;
-                    while ((got = zip.read(buffer)) > 0) {
-                        out.write(buffer, 0, got);
-                    }
-                }
-            }
-        } catch (Exception error) {
-            status.setText(getString(R.string.driver_failed, String.valueOf(error.getMessage())));
-            return;
-        }
-        if (library == null) {
-            // No meta.json: the only library in the package, if there is just one.
-            File[] libraries = directory.listFiles((dir, n) -> n.endsWith(".so"));
-            if (libraries != null && libraries.length == 1) {
-                library = libraries[0].getName();
-            }
-        }
-        File driver = library != null ? new File(directory, library) : null;
-        if (driver == null || !driver.isFile()) {
-            status.setText(R.string.driver_not_a_package);
-            return;
-        }
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(PREF_DRIVER, driver.getAbsolutePath()).apply();
-        refreshInstallState();
-        status.setText(getString(R.string.driver_installed, driver.getName()));
+        setBusy(true);
+        status.setText(R.string.menu_importing_driver);
+        new Thread(() -> {
+            File driver = null;
+            String failure = null;
+            try { driver = DriverPackages.install(this, uri); }
+            catch (Exception error) { failure = String.valueOf(error.getMessage()); }
+            final File installed = driver;
+            final String message = failure;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                setBusy(false);
+                refreshInstallState();
+                status.setText(message == null ? getString(R.string.driver_installed, installed.getName())
+                        : getString(R.string.driver_failed, message));
+            });
+        }, "driver-import").start();
     }
-
     // --- installing: the desktop steps, less the program copy and shortcuts ------
 
     private void setBusy(boolean value) {

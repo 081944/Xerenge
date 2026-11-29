@@ -42,6 +42,37 @@ SDL_Joystick* Pad() {
 
 }  // namespace
 
+extern "C" JNIEXPORT void JNICALL Java_com_xerenge_burnout_BurnoutActivity_nativeRemapping(
+    JNIEnv*, jclass, jint flags) {
+  const auto props = SDL_GetGlobalProperties();
+  SDL_LockProperties(props);
+  if (SDL_GetNumberProperty(props, "xerenge.input.remapping", 0) != flags) {
+    SDL_SetNumberProperty(props, "xerenge.input.remapping", flags);
+    SDL_SetNumberProperty(props, "xerenge.input.revision",
+        SDL_GetNumberProperty(props, "xerenge.input.revision", 0) + 1);
+  }
+  SDL_UnlockProperties(props);
+}
+
+extern "C" JNIEXPORT jdoubleArray JNICALL Java_com_xerenge_burnout_PerformanceOverlay_nativeStats(
+    JNIEnv* env, jclass) {
+  const auto props = SDL_GetGlobalProperties();
+  // Snapshot the host interval and latest guest-thread interval consistently.
+  SDL_LockProperties(props);
+  const uint64_t game_updated = SDL_GetNumberProperty(props, "xerenge.perf.game_updated_ms", 0);
+  jdouble values[] = {
+      SDL_GetNumberProperty(props, "xerenge.perf.fps_milli", 0) / 1000.0,
+      SDL_GetNumberProperty(props, "xerenge.perf.cpu_us", -1000) / 1000.0,
+      SDL_GetNumberProperty(props, "xerenge.perf.gpu_us", -1000) / 1000.0,
+      double(SDL_GetNumberProperty(props, "xerenge.perf.updated_ms", 0)),
+      game_updated && SDL_GetTicks() - game_updated <= 2000
+          ? SDL_GetNumberProperty(props, "xerenge.perf.game_cpu_us", -1000) / 1000.0 : -1.0};
+  SDL_UnlockProperties(props);
+  jdoubleArray result = env->NewDoubleArray(5);
+  if (result) env->SetDoubleArrayRegion(result, 0, 5, values);
+  return result;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL Java_com_xerenge_burnout_TouchControls_nativeAttach(JNIEnv*, jclass) {
   std::lock_guard lock(g_mutex);
   return Pad() != nullptr;

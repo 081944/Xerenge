@@ -16,6 +16,7 @@
 
 #ifdef __ANDROID__
 #include <dlfcn.h>
+#include <time.h>
 #endif
 
 #include <plume_render_interface.h>
@@ -40,11 +41,16 @@ constexpr plume::RenderFormat kSwapchainFormat = kColorTargetFormat;
 
 // XERENGE_FPS_SHOW=1: presents per second, in the top left corner.
 bool FpsShown() {
+#ifdef __ANDROID__
+  // Android draws the live, switchable FPS/CPU/GPU panel in its own View.
+  return false;
+#else
   static const bool shown = [] {
     const char* text = std::getenv("XERENGE_FPS_SHOW");
     return text != nullptr && *text != '\0' && *text != '0';
   }();
   return shown;
+#endif
 }
 
 // The counter, drawn as seven-segment digits made of cleared rectangles: no
@@ -443,6 +449,10 @@ void PlumeSwapchain::ReadGpuTime() {
   if (results && results[1] > results[0]) {
     gpu_busy_ns_ += results[1] - results[0];
     ++gpu_busy_frames_;
+#ifdef __ANDROID__
+    perf_gpu_ns_ += results[1] - results[0];
+    ++perf_gpu_frames_;
+#endif
   }
   if (!results || pass_marks_.empty()) {
     return;
@@ -984,6 +994,15 @@ void PlumeSwapchain::ClearAndPresent(float r, float g, float b, float a, DrawEnc
     return;
   }
 
+#ifdef __ANDROID__
+  const auto thread_ns = [] {
+    timespec time{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time);
+    return uint64_t(time.tv_sec) * 1000000000ull + uint64_t(time.tv_nsec);
+  };
+  const uint64_t cpu_started_ns = thread_ns();
+  if (!perf_started_ms_) perf_started_ms_ = SDL_GetTicks();
+#endif
   // With the wait left to the next frame, two sets take turns: this frame
   // takes the set the frame before last used, and waits only for that frame -
   // the last one may still be on the GPU while this one is written. The draw
@@ -1423,6 +1442,26 @@ void PlumeSwapchain::ClearAndPresent(float r, float g, float b, float a, DrawEnc
     SaveSnapshot();
   }
   const auto fence_done = std::chrono::steady_clock::now();
+#ifdef __ANDROID__
+  // Thread CPU time excludes acquire/vsync/fence sleeps. It measures the
+  // renderer's host work, not guest simulation or summed CPU use across cores.
+  perf_cpu_ns_ += thread_ns() - cpu_started_ns;
+  ++perf_frames_;
+  const uint64_t perf_now = SDL_GetTicks();
+  const uint64_t elapsed_ms = perf_now - perf_started_ms_;
+  if (elapsed_ms >= 500) {
+    const auto props = SDL_GetGlobalProperties();
+    SDL_LockProperties(props);
+    SDL_SetNumberProperty(props, "xerenge.perf.fps_milli", perf_frames_ * 1000000 / elapsed_ms);
+    SDL_SetNumberProperty(props, "xerenge.perf.cpu_us", perf_cpu_ns_ / perf_frames_ / 1000);
+    SDL_SetNumberProperty(props, "xerenge.perf.gpu_us",
+        perf_gpu_frames_ ? int64_t(perf_gpu_ns_ / perf_gpu_frames_ / 1000) : -1000);
+    SDL_SetNumberProperty(props, "xerenge.perf.updated_ms", perf_now);
+    SDL_UnlockProperties(props);
+    perf_started_ms_ = perf_now;
+    perf_frames_ = perf_cpu_ns_ = perf_gpu_ns_ = perf_gpu_frames_ = 0;
+  }
+#endif
   {
     // Where a frame's time goes on the host side: waiting for a swap chain
     // image, recording (the encode callback), presenting, and waiting for the

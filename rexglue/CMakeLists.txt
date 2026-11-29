@@ -23,6 +23,38 @@ set(REXGLUE_RECOMP_ASYNC_EH OFF CACHE BOOL "" FORCE)
 
 include(generated/rexglue.cmake)
 
+# Android's live mapping works for both the physical and virtual SDL pads.
+# Materialize only this source in the build; the SDK remains an independent,
+# unmodified checkout, and a changed SDK contract fails configuration clearly.
+if(ANDROID)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    get_target_property(_input_dir rexinput SOURCE_DIR)
+    set(_sdl_source "${_input_dir}/sdl/sdl_input_driver.cpp")
+    set(_android_sdl "${CMAKE_CURRENT_BINARY_DIR}/android-input/sdl_input_driver.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${_sdl_source}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/prepare-android-input.py")
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/prepare-android-input.py"
+        "${_sdl_source}" "${_android_sdl}" RESULT_VARIABLE _input_result)
+    if(NOT _input_result EQUAL 0)
+        message(FATAL_ERROR "Failed to prepare Android SDL input")
+    endif()
+    get_target_property(_input_sources rexinput SOURCES)
+    set(_replaced_input OFF)
+    foreach(_source IN LISTS _input_sources)
+        if(_source MATCHES "(^|/)sdl/sdl_input_driver\\.cpp$")
+            list(REMOVE_ITEM _input_sources "${_source}")
+            list(APPEND _input_sources "${_android_sdl}")
+            set(_replaced_input ON)
+        endif()
+    endforeach()
+    if(NOT _replaced_input)
+        message(FATAL_ERROR "SDK SDL input source not found")
+    endif()
+    set_property(TARGET rexinput PROPERTY SOURCES "${_input_sources}")
+    target_include_directories(rexinput PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+endif()
+
 # Sources
 set(BURNOUT_SOURCES
     src/main.cpp
@@ -99,6 +131,32 @@ if(REX_UWP)
     target_link_libraries(burnout PRIVATE d2d1 d3d11 d3d12 dwrite dxgi)
 endif()
 add_subdirectory("${PLUME_ROOT}" plume)
+if(ANDROID)
+    set(_vulkan_source "${PLUME_ROOT}/plume_vulkan.cpp")
+    set(_android_vulkan "${CMAKE_CURRENT_BINARY_DIR}/android-vulkan/plume_vulkan.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${_vulkan_source}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/prepare-android-vulkan.py")
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/prepare-android-vulkan.py"
+        "${_vulkan_source}" "${_android_vulkan}" RESULT_VARIABLE _vulkan_result)
+    if(NOT _vulkan_result EQUAL 0)
+        message(FATAL_ERROR "Failed to prepare Android Vulkan submission")
+    endif()
+    get_target_property(_plume_sources plume SOURCES)
+    set(_replaced_vulkan 0)
+    foreach(_source IN LISTS _plume_sources)
+        if(_source MATCHES "(^|/)plume_vulkan\\.cpp$")
+            list(REMOVE_ITEM _plume_sources "${_source}")
+            list(APPEND _plume_sources "${_android_vulkan}")
+            math(EXPR _replaced_vulkan "${_replaced_vulkan} + 1")
+        endif()
+    endforeach()
+    if(NOT _replaced_vulkan EQUAL 1)
+        message(FATAL_ERROR "Expected exactly one Plume Vulkan source")
+    endif()
+    set_property(TARGET plume PROPERTY SOURCES "${_plume_sources}")
+    target_include_directories(plume PRIVATE "${PLUME_ROOT}")
+endif()
 if(REX_UWP)
     target_compile_definitions(plume PUBLIC PLUME_UWP)
 endif()

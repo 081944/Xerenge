@@ -8,6 +8,7 @@
 #include "plume_renderer/shader_source_info.h"
 #include "plume_renderer/plume_etc2_cache.h"
 #include "diagnostics.h"
+#include "plume_renderer/be_register_copy.h"
 
 #include <cmath>
 #include <cstdio>
@@ -887,6 +888,12 @@ bool CopyDeviceDwordsChanged(memory::Memory* memory, uint32_t* dst, uint32_t dev
     }
   }
   differ = _mm_movemask_epi8(_mm_cmpeq_epi8(any, _mm_setzero_si128())) != 0xFFFF;
+#elif defined(__aarch64__)
+  // This is the regular snapshot path too, not only the masked fallback.
+  // Most constants are unchanged: compare four words and avoid writing them.
+  for (; i + 4 <= count; i += 4) {
+    differ |= CopyBeRegisterChanged(dst + i, src + i * 4);
+  }
 #endif
   for (; i < count; ++i) {
     const uint32_t value = rex::memory::load_and_swap<uint32_t>(src + i * 4);
@@ -924,6 +931,8 @@ bool CopyDeviceRegistersChanged(memory::Memory* memory, uint32_t* dst, uint32_t 
         _mm_storeu_si128(out, value);
         differ = true;
       }
+#elif defined(__aarch64__)
+      differ |= CopyBeRegisterChanged(dst + reg * 4, src + reg * 16);
 #else
       for (uint32_t c = 0; c < 4; ++c) {
         const uint32_t value = rex::memory::load_and_swap<uint32_t>(src + reg * 16 + c * 4);

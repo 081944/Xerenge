@@ -104,6 +104,8 @@ final class TouchControls extends View implements InputManager.InputDeviceListen
     private boolean padVisible;  // the pad itself; the menu button is always there
     // touch_controls = auto: the pad is hidden while a gamepad is connected.
     private final boolean autoHide;
+    private final boolean controlsEnabled;
+    private boolean swapABXY, swapLB_LT, swapRB_RT;
     // The name of the gamepad connected, for the log, or null.
     private String gamepad;
     // Whether the virtual pad has been asked for: only once the pad is first
@@ -129,9 +131,10 @@ final class TouchControls extends View implements InputManager.InputDeviceListen
     private final int alpha;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
-    TouchControls(Context context, int opacityPercent, boolean autoHide, MenuListener menuListener) {
+    TouchControls(Context context, int opacityPercent, String mode, MenuListener menuListener) {
         super(context);
-        this.autoHide = autoHide;
+        this.autoHide = "auto".equals(mode);
+        this.controlsEnabled = !"off".equals(mode);
         this.menuListener = menuListener;
         loadLayout();
         alpha = Math.max(10, Math.min(100, opacityPercent)) * 255 / 100;
@@ -211,7 +214,7 @@ final class TouchControls extends View implements InputManager.InputDeviceListen
             }
         }
         gamepad = found;
-        boolean shown = found == null;
+        boolean shown = controlsEnabled && found == null;
         if (shown != padVisible) {
             if (!shown) {
                 letGo();
@@ -342,6 +345,28 @@ final class TouchControls extends View implements InputManager.InputDeviceListen
         invalidate();
     }
 
+    void setRemapping(boolean faces, boolean left, boolean right) {
+        letGo();
+        swapABXY = faces;
+        swapLB_LT = left;
+        swapRB_RT = right;
+        invalidate();
+    }
+
+    private String label(Control control) {
+        switch (control.label) {
+            case "A": return swapABXY ? "B" : "A";
+            case "B": return swapABXY ? "A" : "B";
+            case "X": return swapABXY ? "Y" : "X";
+            case "Y": return swapABXY ? "X" : "Y";
+            case "LB": return swapLB_LT ? "LT" : "LB";
+            case "LT": return swapLB_LT ? "LB" : "LT";
+            case "RB": return swapRB_RT ? "RT" : "RB";
+            case "RT": return swapRB_RT ? "RB" : "RT";
+            default: return control.label;
+        }
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         if (padVisible || editing) {
@@ -373,7 +398,7 @@ final class TouchControls extends View implements InputManager.InputDeviceListen
             } else if (control.button == START) {
                 drawMenuGlyph(canvas, control);
             } else {
-                canvas.drawText(control.label, control.x, control.y - (text.ascent() + text.descent()) / 2, text);
+                canvas.drawText(label(control), control.x, control.y - (text.ascent() + text.descent()) / 2, text);
             }
         }
         if (editing) {
@@ -427,7 +452,7 @@ final class TouchControls extends View implements InputManager.InputDeviceListen
         p.setStyle(Paint.Style.FILL);
         p.setColor(Color.WHITE);
         canvas.drawText(selected == null ? "Drag a button. Tap one, then - or + to resize."
-                : selected.label + ": drag to move, - and + to resize", getWidth() / 2f, 0.9f * unit() + 0.4f * unit(), p);
+                : label(selected) + ": drag to move, - and + to resize", getWidth() / 2f, 0.9f * unit() + 0.4f * unit(), p);
         for (int i = 0; i < editButtons.length; ++i) {
             p.setColor(Color.argb(210, 40, 40, 48));
             canvas.drawRoundRect(editButtons[i], 14f, 14f, p);

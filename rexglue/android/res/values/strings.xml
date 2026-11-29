@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Burnout Revenge</string>
+    <string name="app_name">火爆狂飙复仇</string>
     <string name="shortcut_setup">Setup</string>
-    <string name="window_title">Burnout Revenge - Xerenge installer</string>
+    <string name="window_title">火爆狂飙复仇</string>
     <string name="tab_install">Install</string>
     <string name="tab_network">Network</string>
     <string name="tab_controls">Controls</string>
@@ -32,7 +32,7 @@
     <string name="etc2_textures">Textures as ETC2</string>
     <string name="etc2_textures_tip">Re-encode the game\'s BC (DXT) textures as ETC2 on the processor even where the GPU says it takes BC. For a GPU that draws them wrongly (black or grey patches). Slower texture loading, slightly worse quality; Adreno 5xx gets it anyway.</string>
     <string name="press_back_to_exit">Press back again to exit the game</string>
-    <string name="edit_layout">Edit layout</string>
+    <string name="edit_layout">编辑触屏布局</string>
     <string name="close">Close</string>
     <string name="render_resolution">Render resolution</string>
     <string name="resolution_window">The device\'s</string>
@@ -48,7 +48,7 @@
     <string name="aspect_16_9">Keep 16:9</string>
     <string name="aspect_16_9_tip">The frame keeps the console\'s 16:9 shape, with black bars on a wider screen. Off, the game fills a wider screen: you see more to either side, with nothing stretched, and the interface stays in the middle at 16:9.</string>
     <string name="fps_counter">Frame counter</string>
-    <string name="fps_counter_tip">Frames per second in the top left corner.</string>
+    <string name="fps_counter_tip">FPS and CPU render / GPU time in milliseconds, shown in the top left corner.</string>
     <string name="fps_30">30 fps lock</string>
     <string name="fps_30_tip">An even thirty frames a second, for a device that cannot hold sixty: each frame runs two of the game\'s logic steps, as Crash mode does on the console.</string>
     <string name="frame_generation">Frame generation (120 Hz)</string>
@@ -60,8 +60,8 @@
     <string name="gpu_ok">The system has a Vulkan driver, which is what the game needs.</string>
     <string name="gpu_too_old">The system has no Vulkan driver. On an Adreno (Snapdragon) phone, load a Mesa Turnip driver package (.zip, the kind emulators use).</string>
     <string name="gpu_custom">Using the loaded driver: %1$s</string>
-    <string name="pick_driver">Load a Turnip driver (.zip)…</string>
-    <string name="use_system_driver">Use the system driver again</string>
+    <string name="pick_driver">导入 Turnip 驱动（.zip）…</string>
+    <string name="use_system_driver">使用系统驱动</string>
     <string name="driver_installed">Driver loaded: %1$s</string>
     <string name="driver_failed">Could not read the driver package: %1$s</string>
     <string name="driver_not_a_package">That is not a driver package: no meta.json naming a library, and not a single .so file.</string>
@@ -105,4 +105,21 @@
     <string name="installed">Installed. Opening the app now starts the game; a long press on its icon (Setup) brings this back.</string>
     <string name="installed_needs_driver">Installed. The game still needs a graphics driver: load a Turnip package above.</string>
     <string name="start_game">Start the game</string>
+    <string name="menu_title">游戏菜单</string>
+    <string name="menu_on">开启</string>
+    <string name="menu_off">关闭</string>
+    <string name="menu_performance">性能显示（FPS / CPU / GPU）</string>
+    <string name="menu_driver">自定义显示驱动</string>
+    <string name="menu_swap_abxy">交换 A ↔ B、X ↔ Y</string>
+    <string name="menu_swap_left">交换 LB ↔ LT</string>
+    <string name="menu_swap_right">交换 RB ↔ RT</string>
+    <string name="menu_system_driver">系统驱动</string>
+    <string name="menu_current_driver">已选驱动：%1$s</string>
+    <string name="menu_importing_driver">正在导入显示驱动…</string>
+    <string name="menu_driver_restart_message">驱动设置已保存，重启游戏后生效。请先保存游戏进度，再重启。</string>
+    <string name="menu_restart">重启游戏</string>
+    <string name="menu_later">稍后</string>
+    <string name="menu_save_failed">设置保存失败，请重试。</string>
+    <string name="storage_permission_button">授予所有文件访问权限（/sdcard/Games）</string>
+    <string name="storage_permission_needed">需要“所有文件访问权限”以读取 /sdcard/Games/BurnoutRevenge 中的游戏文件。</string>
 </resources>

@@ -4,6 +4,8 @@
  */
 #pragma once
 
+#include "shared_words.h"
+
 #include <filesystem>
 #include <unordered_set>
 
@@ -86,89 +88,6 @@ struct FastKeyHash {
   size_t operator()(T* p) const noexcept {
     return (*this)(uint64_t(reinterpret_cast<uintptr_t>(p)));
   }
-};
-
-// A draw's constant words, shared between copies of its snapshot and copied
-// only when one of them is written. A snapshot carries 9 KB of these, and a
-// thousand snapshots a frame were copied three and four times over - into the
-// ring, out of it, into the frame's batch and into the last frame's - which
-// was most of what the present thread did on a laptop. The interface is
-// std::array's, so what reads them is unchanged; reading through a const
-// snapshot never copies.
-template <size_t N>
-class SharedWords {
- public:
-  using Words = std::array<uint32_t, N>;
-
-  SharedWords() : words_(Zeroes()) {}
-  SharedWords(const Words& words) : words_(std::make_shared<Words>(words)) {}
-  SharedWords& operator=(const Words& words) {
-    words_ = std::make_shared<Words>(words);
-    return *this;
-  }
-  operator Words() const { return *words_; }
-
-  // The words at src - as last's block when they are the same, which they
-  // mostly are from one draw to the next; last then follows the new block.
-  // A fresh 9 KB copy per draw was a quarter of the title's thread on the
-  // Pixel, the allocator returning the memory included.
-  void AssignShared(const uint32_t* src, SharedWords& last) {
-    if (last.words_ != Zeroes() && std::memcmp(last.words_->data(), src, sizeof(Words)) == 0) {
-      words_ = last.words_;
-      return;
-    }
-    auto fresh = std::make_shared<Words>();
-    std::memcpy(fresh->data(), src, sizeof(Words));
-    words_ = fresh;
-    last.words_ = std::move(fresh);
-  }
-
-  // A fresh block of the words at src, known to differ from last's; last then
-  // follows it. AssignShared without the compare.
-  void AssignFresh(const uint32_t* src, SharedWords& last) {
-    auto fresh = std::make_shared<Words>();
-    std::memcpy(fresh->data(), src, sizeof(Words));
-    words_ = fresh;
-    last.words_ = std::move(fresh);
-  }
-
-  // last's block, known to hold the same words.
-  void ShareWith(const SharedWords& last) { words_ = last.words_; }
-
-  static constexpr size_t size() { return N; }
-  const uint32_t* data() const { return words_->data(); }
-  uint32_t* data() {
-    Detach();
-    return words_->data();
-  }
-  const uint32_t& operator[](size_t i) const { return (*words_)[i]; }
-  uint32_t& operator[](size_t i) {
-    Detach();
-    return (*words_)[i];
-  }
-  void fill(uint32_t value) {
-    if (value == 0) {
-      words_ = Zeroes();
-      return;
-    }
-    Detach();
-    words_->fill(value);
-  }
-
- private:
-  static const std::shared_ptr<Words>& Zeroes() {
-    static const std::shared_ptr<Words> zeroes = std::make_shared<Words>();
-    return zeroes;
-  }
-  // Every snapshot starts on the shared zeroes, so the first write always
-  // copies, and a fresh one is written by the thread that owns it alone.
-  void Detach() {
-    if (words_ == Zeroes() || words_.use_count() != 1) {
-      words_ = std::make_shared<Words>(*words_);
-    }
-  }
-
-  std::shared_ptr<Words> words_;
 };
 
 struct VfetchAttr {
